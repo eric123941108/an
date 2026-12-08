@@ -41,6 +41,10 @@ input.txt{width:100%;font:inherit;font-size:22px;letter-spacing:.2em;text-transf
 .aim i{position:absolute;top:3px;bottom:3px;width:8px;margin-left:-4px;border-radius:4px;background:var(--accent);left:50%;transition:left .08s linear}
 .aim b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;opacity:0;transition:opacity .4s}
 .aim b.show{opacity:1;transition:none}
+.meter{position:relative;height:6px;border-radius:3px;background:var(--line);margin-top:6px;overflow:hidden}
+.meter i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--accent);transition:width .05s linear}
+.meter s{position:absolute;top:0;bottom:0;left:66%;width:2px;background:#fff8}
+.meter.hit i{background:#ffd36f}
 .banner{background:#2a1820;border:1px solid #5a2b3a;border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.6;margin-top:12px}
 [hidden]{display:none!important}
 </style></head><body><div class="wrap">
@@ -66,7 +70,9 @@ input.txt{width:100%;font:inherit;font-size:22px;letter-spacing:.2em;text-transf
   <div class="msg" id="permMsg"></div>
   <div id="throwUI" hidden>
    <div class="aim"><i id="aimDot"></i><b id="aimFx">拋！</b></div>
-   <p class="note" id="throwMsg">左右傾斜手機瞄準，像丟東西一樣往前甩就會投放。</p>
+   <div class="meter"><i id="meter"></i><s></s></div>
+   <p class="note" id="throwMsg">手機指向想丟的地方（左右轉），像丟東西一樣往前甩或甩一下手腕就會投放。</p>
+   <button id="recenter" style="width:100%;margin-top:4px">把現在的方向當作正中間</button>
    <div class="slider"><span>靈敏度</span><input type="range" id="sens" min="1" max="10" value="5"><output id="sensOut">5</output></div>
   </div>
  </div>
@@ -191,27 +197,55 @@ function bind(){
  ex.oninput=()=>{dragging=true;$('extraOut').textContent=ex.value;};
  ex.onchange=()=>{dragging=false;cmd('extra',ex.value);};
 
- // ---------- 拋擲：手機往前甩 = 投放，左右傾斜 = 瞄準 ----------
- let aim=.5,armed=false,armedAt=0,peak=0,lastThrow=0,got=false,gx=0,gy=0,gz=0;const hist=[];
+ // ---------- 拋擲 ----------
+ // 瞄準：手機「指向」哪裡就丟哪裡。用旋轉矩陣算手機背面＋頂端的水平方向，
+ //       不用 gamma（手機直立時 gamma 會因萬向節鎖亂跳）。
+ // 觸發：線性加速度或旋轉速度任一超過門檻（甩手腕主要是旋轉）。
+ const SPAN=25;                                   // 左右各轉 25° = 燈板兩端
+ let heading=null,center=null,aim=.5,aimS=.5,got=false,gx=0,gy=0,gz=0;
+ let armed=false,armedAt=0,peak=0,lastThrow=0,armAim=.5;const hist=[];
  const sens=$('sens');sens.oninput=()=>$('sensOut').textContent=sens.value;
- const thr=()=>26-sens.value*1.6;
- function aimAgo(ms){const t=performance.now()-ms;for(let i=hist.length-1;i>=0;i--)if(hist[i][0]<=t)return hist[i][1];return aim;}
- function onOrient(e){if(e.gamma==null)return;aim=Math.min(1,Math.max(0,(e.gamma+35)/70));$('aimDot').style.left=(aim*100)+'%';
-  const n=performance.now();hist.push([n,aim]);while(hist.length&&hist[0][0]<n-1000)hist.shift();}
+ const k=()=>1.6-sens.value*.12;                  // 靈敏度 5 → 1.0
+ const TA=()=>12*k(), TR=()=>380*k();             // m/s²、°/s
+ const D=Math.PI/180;
+ function bearing(e){
+  const a=e.alpha*D,b=e.beta*D,g=e.gamma*D,cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  const yx=-sA*cB,yy=cA*cB;                       // 手機頂端（Y 軸）
+  const zx=cA*sG+sA*sB*cG,zy=sA*sG-cA*sB*cG;      // 螢幕法線（Z 軸，朝自己）
+  const dx=yx-zx,dy=yy-zy;                        // 頂端＋背面：直拿、平拿都有方向
+  if(Math.hypot(dx,dy)<.2)return null;
+  return Math.atan2(dx,dy)/D;
+ }
+ const wrap=d=>((d+540)%360)-180;
+ function aimAgo(ms){const t=performance.now()-ms;for(let i=hist.length-1;i>=0;i--)if(hist[i][0]<=t)return hist[i][1];return aimS;}
+ function onOrient(e){
+  if(e.alpha==null)return;
+  const h=bearing(e);if(h==null)return;
+  heading=h;if(center==null)center=h;
+  aim=Math.min(1,Math.max(0,.5+wrap(h-center)/(2*SPAN)));
+  aimS+=(aim-aimS)*.35;                           // 平滑，藍點不抖
+  $('aimDot').style.left=(aimS*100)+'%';
+  const n=performance.now();hist.push([n,aimS]);while(hist.length&&hist[0][0]<n-1500)hist.shift();
+ }
+ $('recenter').onclick=()=>{if(heading!=null){center=heading;aimS=aim=.5;}};
  function fire(p){
-  cmd('throw',Math.round(2+aimAgo(250)*59));
+  cmd('throw',Math.round(2+armAim*59));
   if(navigator.vibrate)navigator.vibrate(40);
   const fx=$('aimFx');fx.textContent=p>1.8?'用力拋！':'拋！';fx.classList.add('show');setTimeout(()=>fx.classList.remove('show'),60);
  }
+ let meterAt=0;
  function onMotion(e){
   let x,y,z;const a=e.acceleration;
   if(a&&a.x!=null){x=a.x;y=a.y;z=a.z;}
   else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;gx=gx*.9+g.x*.1;gy=gy*.9+g.y*.1;gz=gz*.9+g.z*.1;x=g.x-gx;y=g.y-gy;z=g.z-gz;}
+  const r=e.rotationRate||{};
   got=true;
-  const m=Math.hypot(x,y,z),T=thr(),now=performance.now();
-  if(now-lastThrow<700)return;
-  if(!armed){if(m>T){armed=true;armedAt=now;peak=m;}}
-  else{peak=Math.max(peak,m);if(m<T*.4||now-armedAt>400){armed=false;lastThrow=now;fire(peak/T);}}
+  const sc=Math.max(Math.hypot(x,y,z)/TA(),Math.hypot(r.alpha||0,r.beta||0,r.gamma||0)/TR());
+  const now=performance.now();
+  if(now-meterAt>50){meterAt=now;const m=$('meter');m.style.width=Math.min(100,sc*66)+'%';m.parentNode.classList.toggle('hit',sc>=1);}
+  if(now-lastThrow<600)return;
+  if(!armed){if(sc>=1){armed=true;armedAt=now;peak=sc;armAim=aimAgo(150);}}   // 用甩之前的方向
+  else{peak=Math.max(peak,sc);if(sc<.5||now-armedAt>250){armed=false;lastThrow=now;fire(peak);}}
  }
  const fail=why=>{$('throwStart').textContent='再按一次';$('permMsg').innerHTML=why;};
  const inApp=/Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(navigator.userAgent);
@@ -225,7 +259,7 @@ function bind(){
      ?'動作權限被拒絕了。iPhone 會記住：把 Safari 從多工畫面往上滑掉關閉，重新掃 QR code，跳出詢問時按「允許」。'
      :(inApp?'這是 App 裡的瀏覽器，拿不到感測器。請按右上角選「用 Safari／瀏覽器開啟」。':'要不到動作權限（'+m+'），請再按一次。'));
     return;}
-   addEventListener('devicemotion',onMotion);addEventListener('deviceorientation',onOrient);
+   addEventListener('devicemotion',onMotion);addEventListener('deviceorientation',onOrient);center=null;
    $('throwStart').hidden=true;$('permMsg').textContent='';$('throwUI').hidden=false;
    if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{});
    setTimeout(()=>{if(!got)$('throwMsg').textContent='收不到感測器資料：這支手機可能不支援，可以用下面的按鈕投放。';},1500);
