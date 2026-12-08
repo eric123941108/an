@@ -198,11 +198,11 @@ function bind(){
  ex.onchange=()=>{dragging=false;cmd('extra',ex.value);};
 
  // ---------- 拋擲 ----------
- // 任何拿法都可以：按「當作正中間」時看手機哪一根軸最接近水平、指向前方，
- // 之後就用那根軸的水平方向瞄準，偵測沿那根軸的「推」和繞第三根軸的「甩」。
- //   側面對著燈板（螢幕朝左或右）：指向 X 軸、甩 = 繞 Z 軸
- //   背面對著燈板（螢幕朝自己）：指向 Z 軸、甩 = 繞 X 軸
- //   平拿（螢幕朝上）：指向 Y 軸、甩 = 繞 X 軸
+ // 任何拿法都可以。動作先換成「房間的方向」再判斷，所以不用知道手機哪一面對著燈板：
+ //   瞄準 = 繞「垂直軸」轉（左右轉）→ 用一根水平的手機軸的方位角
+ //   拋   = 繞「水平軸」甩（往前點一下手腕）或在水平方向推一下
+ // 例如直立、一個側邊對著自己另一個側邊對著燈板（螢幕朝左或右）時，X 和 Z 軸都是水平的，
+ // 以前只能猜一根當「前方」，猜錯甩了就沒反應；現在兩根都算。
  const SPAN=25;                                    // 左右各轉 25° = 燈板兩端
  const D=Math.PI/180;
  let R=null,pAxis=-1,fAxis=0,center=0,aim=.5,got=false,gx=0,gy=0,gz=0,lastThrow=0,needCal=true;
@@ -255,8 +255,15 @@ function bind(){
   else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;gx=gx*.9+g.x*.1;gy=gy*.9+g.y*.1;gz=gz*.9+g.z*.1;x=g.x-gx;y=g.y-gy;z=g.z-gz;}
   const r=e.rotationRate||{};got=true;
   const acc=[x,y,z];
-  const push=pAxis>=0?Math.abs(acc[pAxis]):0, flick=Math.abs(r[RK[fAxis]]||0);
-  const s=Math.max(push/T.push(),flick/T.flick(),Math.hypot(x,y,z)/T.any(),Math.hypot(r.alpha||0,r.beta||0,r.gamma||0)/T.spin());
+  let push,flick;
+  if(R){
+   // 換成房間座標：第 k 個分量 = Σ 手機軸 i 的分量 × 軸 i 在房間的方向
+   const W=d=>[0,1,2].map(k=>d[0]*R[0][k]+d[1]*R[1][k]+d[2]*R[2][k]);
+   const aw=W(acc), ww=W([r.beta||0,r.gamma||0,r.alpha||0]);
+   push=Math.hypot(aw[0],aw[1]);                  // 水平方向的推
+   flick=Math.hypot(ww[0],ww[1]);                 // 繞水平軸的甩（不含左右轉＝瞄準）
+  }else{push=pAxis>=0?Math.abs(acc[pAxis]):0;flick=Math.abs(r[RK[fAxis]]||0);}
+  const s=Math.max(push/T.push(),flick/T.flick(),Math.hypot(x,y,z)/T.any(),R?0:Math.hypot(r.alpha||0,r.beta||0,r.gamma||0)/T.spin());
   sc=Math.max(sc,s);
   const now=performance.now();
   if(s>=1&&now-lastThrow>600){lastThrow=now;fire(s,aimAgo(120));}   // 用甩之前一瞬間的方向
