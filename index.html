@@ -71,9 +71,9 @@ input.txt{width:100%;font:inherit;font-size:22px;letter-spacing:.2em;text-transf
   <div id="throwUI" hidden>
    <div class="aim"><i id="aimDot"></i><b id="aimFx">拋！</b></div>
    <div class="meter"><i id="meter"></i><s></s></div>
-   <p class="note" id="throwMsg">手機指向想丟的地方（左右轉），像丟東西一樣往前甩或甩一下手腕就會投放。</p>
+   <p class="note" id="throwMsg">手機直立、背面對著燈板，左右轉來瞄準；往燈板推一下，或手腕往下甩一下，就會投放。</p>
    <button id="recenter" style="width:100%;margin-top:4px">把現在的方向當作正中間</button>
-   <div class="slider"><span>靈敏度</span><input type="range" id="sens" min="1" max="10" value="5"><output id="sensOut">5</output></div>
+   <div class="slider"><span>靈敏度</span><input type="range" id="sens" min="1" max="10" value="6"><output id="sensOut">6</output></div>
   </div>
  </div>
 
@@ -205,8 +205,11 @@ function bind(){
  let heading=null,center=null,aim=.5,aimS=.5,got=false,gx=0,gy=0,gz=0;
  let armed=false,armedAt=0,peak=0,lastThrow=0,armAim=.5;const hist=[];
  const sens=$('sens');sens.oninput=()=>$('sensOut').textContent=sens.value;
- const k=()=>1.6-sens.value*.12;                  // 靈敏度 5 → 1.0
- const TA=()=>12*k(), TR=()=>380*k();             // m/s²、°/s
+ // 手機直立、背面對著燈板：往燈板推 = 沿螢幕法線（Z 軸）的加速度；甩手腕 = 繞 X 軸的旋轉（beta）。
+ // 只看這兩個方向，門檻可以壓很低，走路的上下晃動（Y 軸）不會誤觸。
+ // 其他拿法靠「全方向」的備用門檻。
+ const f=()=>Math.pow(1.5,(5-sens.value)/2);       // 靈敏度 5 = 1；10 = 0.36；1 = 2.25
+ const T={push:()=>4*f(),flick:()=>150*f(),any:()=>10*f(),spin:()=>320*f()};   // m/s²、°/s
  const D=Math.PI/180;
  function bearing(e){
   const a=e.alpha*D,b=e.beta*D,g=e.gamma*D,cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
@@ -240,7 +243,8 @@ function bind(){
   else{const g=e.accelerationIncludingGravity;if(!g||g.x==null)return;gx=gx*.9+g.x*.1;gy=gy*.9+g.y*.1;gz=gz*.9+g.z*.1;x=g.x-gx;y=g.y-gy;z=g.z-gz;}
   const r=e.rotationRate||{};
   got=true;
-  const sc=Math.max(Math.hypot(x,y,z)/TA(),Math.hypot(r.alpha||0,r.beta||0,r.gamma||0)/TR());
+  const rb=Math.abs(r.beta||0),rAll=Math.hypot(r.alpha||0,r.beta||0,r.gamma||0);
+  const sc=Math.max(Math.abs(z)/T.push(),rb/T.flick(),Math.hypot(x,y,z)/T.any(),rAll/T.spin());
   const now=performance.now();
   if(now-meterAt>50){meterAt=now;const m=$('meter');m.style.width=Math.min(100,sc*66)+'%';m.parentNode.classList.toggle('hit',sc>=1);}
   if(now-lastThrow<600)return;
